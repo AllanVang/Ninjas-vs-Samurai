@@ -1,3 +1,4 @@
+using System.Collections;
 using UnityEngine;
 
 public class UnitCombatStats : MonoBehaviour
@@ -14,8 +15,11 @@ public class UnitCombatStats : MonoBehaviour
     [SerializeField] private int detectionRange = 6;
 
     [Header("Death")]
-    [Tooltip("Seconds to wait before removing the unit, so the death animation can play.")]
+    [Tooltip("Seconds to wait before the fade starts, so the death animation can play. Set this to the length of the death clip.")]
     [SerializeField] private float deathDelay = 1f;
+
+    [Tooltip("Seconds the unit takes to fade away before it is removed.")]
+    [SerializeField] private float fadeDuration = 1f;
 
     private float currentHealth;
 
@@ -70,12 +74,50 @@ public class UnitCombatStats : MonoBehaviour
         if (combat != null)
             combat.enabled = false;
 
+        UnitGridController grid = GetComponent<UnitGridController>();
+
+        if (grid != null)
+            grid.ReleaseGridPosition();
+
+        foreach (Collider2D area in GetComponentsInChildren<Collider2D>())
+            area.enabled = false;
+
         UnitAnimationController animationController =
             GetComponent<UnitAnimationController>();
 
         if (animationController != null)
             animationController.PlayDeath();
 
-        Destroy(gameObject, deathDelay);
+        StartCoroutine(FadeAndRemove());
+    }
+
+    private IEnumerator FadeAndRemove()
+    {
+        if (deathDelay > 0f)
+            yield return new WaitForSeconds(deathDelay);
+
+        SpriteRenderer[] renderers = GetComponentsInChildren<SpriteRenderer>();
+        float elapsed = 0f;
+
+        while (elapsed < fadeDuration)
+        {
+            elapsed += Time.deltaTime;
+
+            float alpha = 1f - Mathf.Clamp01(elapsed / fadeDuration);
+
+            foreach (SpriteRenderer sprite in renderers)
+            {
+                if (sprite == null)
+                    continue;
+
+                Color color = sprite.color;
+                color.a = alpha;
+                sprite.color = color;
+            }
+
+            yield return null;
+        }
+
+        Destroy(gameObject);
     }
 }

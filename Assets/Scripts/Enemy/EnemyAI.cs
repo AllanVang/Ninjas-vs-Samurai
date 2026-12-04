@@ -17,8 +17,14 @@ public class EnemyAI : MonoBehaviour
     [Header("Behavior")]
     [SerializeField] private float thinkInterval = 0.25f;
 
-    [Tooltip("If a unit that attacked us gets farther than this many tiles away, we stop chasing it and return to the buildings.")]
-    [SerializeField] private int provokeLeash = 8;
+    [Tooltip("After the player unit that attacked us stops fighting, we keep chasing it while it stays within this many tiles.")]
+    [SerializeField] private int giveUpDistance = 6;
+
+    [Tooltip("Seconds without any hit between us and the player unit before we start considering giving up.")]
+    [SerializeField] private float provokeMemorySeconds = 3f;
+
+    [Tooltip("Seconds without any hit after which we give up the chase even if the player unit is close. 0 = never.")]
+    [SerializeField] private float chaseTimeoutSeconds = 6f;
 
     [Tooltip("How many candidate tiles are tested with the pathfinder per decision.")]
     [SerializeField] private int maxPathTests = 3;
@@ -31,6 +37,7 @@ public class EnemyAI : MonoBehaviour
 
     private BaseBuilding assignedBase;
     private UnitCombatStats provoker;
+    private float lastEngagedTime;
 
     private BaseBuilding targetBase;
     private UnitCombatStats targetUnit;
@@ -114,13 +121,23 @@ public class EnemyAI : MonoBehaviour
         if (attackerFaction == null || !unitFaction.IsEnemy(attackerFaction))
             return;
 
-        if (provoker != null && !provoker.IsDead)
-            return;
-
         UnitCombatStats attackerStats = attacker.GetComponent<UnitCombatStats>();
 
-        if (attackerStats != null && !attackerStats.IsDead)
+        if (attackerStats == null || attackerStats.IsDead)
+            return;
+
+        if (provoker == null || provoker.IsDead || attackerStats == provoker)
+        {
             provoker = attackerStats;
+            lastEngagedTime = Time.time;
+            return;
+        }
+
+        if (!IsUnitInRange(provoker))
+        {
+            provoker = attackerStats;
+            lastEngagedTime = Time.time;
+        }
     }
 
     private void OnDied()
@@ -165,7 +182,6 @@ public class EnemyAI : MonoBehaviour
         if (IsInRange(gridController.CurrentCell))
         {
             ReleaseDestination();
-
             movement.RequestStop();
             return;
         }
@@ -179,8 +195,7 @@ public class EnemyAI : MonoBehaviour
         {
             UnitGridController provokerGrid = provoker.GetComponent<UnitGridController>();
 
-            if (provokerGrid != null &&
-                GridDistance(gridController.CurrentCell, provokerGrid.CurrentCell) <= provokeLeash)
+            if (provokerGrid != null && ShouldKeepChasing(provokerGrid.CurrentCell))
             {
                 SetTarget(null, provoker);
                 return;
@@ -210,6 +225,30 @@ public class EnemyAI : MonoBehaviour
             assignedBase = BaseBuilding.FindNearest(myCell);
 
         SetTarget(assignedBase, null);
+    }
+
+    private bool ShouldKeepChasing(Vector3Int provokerCell)
+    {
+        float quiet = Time.time - lastEngagedTime;
+
+        if (chaseTimeoutSeconds > 0f && quiet > chaseTimeoutSeconds)
+            return false;
+
+        if (quiet <= provokeMemorySeconds)
+            return true;
+
+        return GridDistance(gridController.CurrentCell, provokerCell) <= giveUpDistance;
+    }
+
+    private bool IsUnitInRange(UnitCombatStats unit)
+    {
+        if (unit == null)
+            return false;
+
+        UnitGridController unitGrid = unit.GetComponent<UnitGridController>();
+
+        return unitGrid != null &&
+               GridDistance(gridController.CurrentCell, unitGrid.CurrentCell) <= combatStats.AttackRange;
     }
 
     private void SetTarget(BaseBuilding building, UnitCombatStats unit)
@@ -399,9 +438,14 @@ public class EnemyAI : MonoBehaviour
             animationController.PlayAttack();
 
         if (targetUnit != null)
+        {
+            lastEngagedTime = Time.time;
             targetUnit.TakeDamage(combatStats.AttackDamage, gameObject);
+        }
         else if (targetBase != null)
+        {
             targetBase.TakeDamage(combatStats.AttackDamage, gameObject);
+        }
     }
 
     private void FaceTarget()

@@ -24,6 +24,7 @@ public class UnitMovement : MonoBehaviour
     private Vector3Int currentDestination;
 
     public bool IsMoving => isMoving;
+    public float MoveSpeed => moveSpeed;
     public Vector3Int CurrentDestination => currentDestination;
 
     private void Awake()

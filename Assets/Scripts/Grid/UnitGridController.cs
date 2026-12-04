@@ -88,6 +88,15 @@ public class UnitGridController : MonoBehaviour
         }
     }
 
+    public void ReleaseGridPosition()
+    {
+        if (!isRegistered || occupancyManager == null)
+            return;
+
+        occupancyManager.UnregisterUnit(gameObject, currentCell);
+        isRegistered = false;
+    }
+
     private void OnDestroy()
     {
         if (isRegistered && occupancyManager != null)

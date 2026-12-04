@@ -4,71 +4,127 @@ using System.Collections.Generic;
 
 public class EnemyGeneral : MonoBehaviour
 {
+    public enum WaveMode
+    {
+        CustomList,
+        Automatic
+    }
+
+    public enum RampStyle
+    {
+        Even,
+        Escalating,
+        FrontLoaded
+    }
+
     [System.Serializable]
     public class EnemyType
     {
         public string label = "Grunt";
         public GameObject prefab;
 
-        [Tooltip("How much of the wave's budget this unit uses up.")]
-        [Min(1)] public int cost = 1;
-
-        [Tooltip("The first wave this unit can appear in.")]
-        [Min(1)] public int firstWave = 1;
-
-        [Tooltip("Higher = chosen more often.")]
+        [Tooltip("Higher = chosen more often when a wave is put together.")]
         [Min(0f)] public float weight = 1f;
+    }
+
+    private struct Fighter
+    {
+        public Vector3Int cell;
+        public float power;
+        public float dps;
+        public float health;
+        public float speed;
+    }
+
+    private class ScoredPlan
+    {
+        public int[] counts;
+        public float score;
     }
 
     [Header("References (found automatically if left empty)")]
     [SerializeField] private GridManager gridManager;
     [SerializeField] private UnitOccupancyManager occupancyManager;
 
-    [Header("Setup")]
-    [Tooltip("Empty objects placed on walkable tiles at the edge of the map.")]
-    [SerializeField] private Transform[] spawnPoints;
+    [Header("Army")]
+    [Tooltip("How many enemies the general has for the whole game.")]
+    [SerializeField, Min(1)] private int totalEnemies = 20;
     [SerializeField] private List<EnemyType> enemyTypes = new List<EnemyType>();
 
     [Tooltip("Optional. Spawned enemies are placed under this object in the Hierarchy.")]
     [SerializeField] private Transform unitParent;
 
-    [Header("Wave Timing")]
-    [SerializeField] private float firstWaveDelay = 20f;
-    [SerializeField] private float timeBetweenWaves = 45f;
-    [SerializeField] private bool startEarlyWhenCleared = true;
-    [SerializeField] private float minTimeBetweenWaves = 10f;
-    [SerializeField] private float spawnInterval = 0.6f;
-    [SerializeField] private int spawnSearchRadius = 4;
+    [Header("Waves")]
+    [SerializeField] private WaveMode waveMode = WaveMode.CustomList;
 
-    [Header("Wave Strength")]
-    [Tooltip("Budget of wave 1. Each unit costs its 'Cost'.")]
-    [SerializeField] private float startingBudget = 4f;
-    [SerializeField] private float budgetGrowthPerWave = 2f;
-    [SerializeField] private bool adaptToPlayerPerformance = true;
-    [SerializeField] private float minDifficulty = 0.6f;
-    [SerializeField] private float maxDifficulty = 2.5f;
+    [Tooltip("Enemies sent in each wave, in order. If the list adds up to more than Total Enemies, the extras are cut. If it adds up to less, the last size repeats until the army is used up.")]
+    [SerializeField] private List<int> customWaveSizes = new List<int> { 2, 3, 4, 5, 6 };
 
-    [Header("Choosing a Target Building")]
-    [Tooltip("Prefer buildings that are already damaged.")]
-    [SerializeField] private float weakBaseWeight = 1f;
-    [Tooltip("Prefer buildings close to a spawn point.")]
-    [SerializeField] private float nearBaseWeight = 1f;
-    [Tooltip("Prefer buildings with few player units nearby.")]
-    [SerializeField] private float undefendedWeight = 1.5f;
-    [Tooltip("Random bonus so the general isn't perfectly predictable.")]
-    [SerializeField] private float randomness = 0.3f;
-    [Tooltip("How far (in world units) from a building a player unit counts as defending it.")]
-    [SerializeField] private float defenseCheckRadius = 6f;
+    [Tooltip("Automatic mode only: how many waves to split the army into.")]
+    [SerializeField, Min(1)] private int automaticWaveCount = 5;
 
-    [Header("Flanking")]
-    [SerializeField] private int flankStartWave = 3;
-    [Range(0f, 0.5f)]
-    [SerializeField] private float flankFraction = 0.3f;
+    [Tooltip("Automatic mode only: how the army is spread across the waves.")]
+    [SerializeField] private RampStyle automaticRamp = RampStyle.Escalating;
+
+    [Tooltip("Seconds before the first wave, so you can set up.")]
+    [SerializeField, Min(0f)] private float openingDelay = 10f;
+
+    [Tooltip("Seconds from the start of one wave to the start of the next.")]
+    [SerializeField, Min(1f)] private float waveInterval = 15f;
+
+    [Header("Spawn Formation")]
+    [Tooltip("An empty object at the top center of the map, on a walkable tile. If empty, the top center of the camera view is used.")]
+    [SerializeField] private Transform spawnGate;
+
+    [SerializeField, Min(1)] private int maxPerRow = 4;
+    [SerializeField, Min(1)] private int columnSpacing = 1;
+
+    [Tooltip("Seconds between one row spawning and the row behind it.")]
+    [SerializeField, Min(0f)] private float rowDelay = 1.2f;
+
+    [SerializeField, Min(0)] private int spawnSearchRadius = 3;
+
+    [Header("General AI")]
+    [Tooltip("0 = picks a plan at random. 1 = always evaluates the battlefield.")]
+    [Range(0f, 1f)] [SerializeField] private float intelligence = 0.9f;
+
+    [Tooltip("Higher = values damaging buildings over keeping its troops alive.")]
+    [Range(0f, 2f)] [SerializeField] private float aggression = 1f;
+
+    [Tooltip("Chance of picking the second best plan instead of the best.")]
+    [Range(0f, 1f)] [SerializeField] private float unpredictability = 0.1f;
+
+    [Tooltip("The general imagines your best reply to each plan and keeps the plan that holds up.")]
+    [SerializeField] private bool considerPlayerReaction = true;
+
+    [Tooltip("How long the general expects an assault to last when estimating damage.")]
+    [SerializeField, Min(1f)] private float assaultSeconds = 20f;
+
+    [Tooltip("How many seconds late a defender can arrive and still help a little.")]
+    [SerializeField, Min(0.1f)] private float reactionWindowSeconds = 10f;
+
+    [Tooltip("When a wave is split between two buildings, the share sent to the main target.")]
+    [Range(0.5f, 0.9f)] [SerializeField] private float splitRatio = 0.7f;
 
     public int WaveNumber { get; private set; }
+    public int TotalWaves { get; private set; }
+    public int EnemiesSpawned { get; private set; }
+    public int TotalEnemies => totalEnemies;
+    public bool AllWavesSent { get; private set; }
 
-    private float difficulty = 1f;
+    public int EnemiesAlive
+    {
+        get
+        {
+            aliveEnemies.RemoveAll(unit => unit == null || unit.IsDead);
+            return aliveEnemies.Count;
+        }
+    }
+
+    public bool IsFinished => AllWavesSent && EnemiesAlive == 0;
+
     private readonly List<UnitCombatStats> aliveEnemies = new List<UnitCombatStats>();
+    private List<int> waveSizes = new List<int>();
 
     private void Start()
     {
@@ -84,202 +140,580 @@ public class EnemyGeneral : MonoBehaviour
             return;
         }
 
-        if (spawnPoints == null || spawnPoints.Length == 0)
+        if (!HasValidEnemyType())
         {
-            Debug.LogError("EnemyGeneral: add at least one spawn point!");
+            Debug.LogError("EnemyGeneral: add an enemy prefab to the Enemy Types list!");
             return;
         }
+
+        waveSizes = BuildWaveSizes();
+        TotalWaves = waveSizes.Count;
 
         StartCoroutine(WaveLoop());
     }
 
     private IEnumerator WaveLoop()
     {
-        yield return new WaitForSeconds(firstWaveDelay);
+        yield return new WaitForSeconds(openingDelay);
 
-        while (BaseBuilding.AnyAlive())
+        for (int i = 0; i < waveSizes.Count; i++)
         {
-            WaveNumber++;
-            float healthAtStart = BaseBuilding.TotalHealth();
+            if (!BaseBuilding.AnyAlive())
+                break;
 
-            yield return StartCoroutine(SpawnWave(WaveNumber));
+            WaveNumber = i + 1;
+            float waveStart = Time.time;
 
-            float timer = 0f;
+            yield return StartCoroutine(SpawnWave(waveSizes[i]));
 
-            while (timer < timeBetweenWaves)
+            if (i < waveSizes.Count - 1)
             {
-                timer += Time.deltaTime;
+                float wait = waveInterval - (Time.time - waveStart);
 
-                if (startEarlyWhenCleared &&
-                    timer >= minTimeBetweenWaves &&
-                    WaveCleared())
-                    break;
-
-                yield return null;
+                if (wait > 0f)
+                    yield return new WaitForSeconds(wait);
             }
-
-            if (adaptToPlayerPerformance)
-                AdjustDifficulty(healthAtStart);
         }
 
-        Debug.Log("EnemyGeneral: no buildings left to attack.");
+        AllWavesSent = true;
     }
 
-    private List<EnemyType> BuildRoster(int wave)
+    private bool HasValidEnemyType()
+    {
+        foreach (EnemyType type in enemyTypes)
+        {
+            if (type != null && type.prefab != null)
+                return true;
+        }
+
+        return false;
+    }
+
+    private List<int> BuildWaveSizes()
+    {
+        List<int> sizes = new List<int>();
+        int remaining = totalEnemies;
+
+        if (waveMode == WaveMode.CustomList)
+        {
+            int last = 1;
+
+            foreach (int entry in customWaveSizes)
+            {
+                if (remaining <= 0)
+                    break;
+
+                int size = Mathf.Clamp(entry, 1, remaining);
+                sizes.Add(size);
+                remaining -= size;
+                last = size;
+            }
+
+            while (remaining > 0)
+            {
+                int size = Mathf.Min(last, remaining);
+                sizes.Add(size);
+                remaining -= size;
+            }
+
+            return sizes;
+        }
+
+        int count = Mathf.Max(1, Mathf.Min(automaticWaveCount, totalEnemies));
+        float[] weights = new float[count];
+
+        for (int i = 0; i < count; i++)
+        {
+            switch (automaticRamp)
+            {
+                case RampStyle.Escalating:
+                    weights[i] = i + 1;
+                    break;
+
+                case RampStyle.FrontLoaded:
+                    weights[i] = count - i;
+                    break;
+
+                default:
+                    weights[i] = 1f;
+                    break;
+            }
+        }
+
+        return Distribute(totalEnemies, weights);
+    }
+
+    private static List<int> Distribute(int total, float[] weights)
+    {
+        float sum = 0f;
+
+        foreach (float weight in weights)
+            sum += weight;
+
+        int[] amounts = new int[weights.Length];
+        float[] fractions = new float[weights.Length];
+        int assigned = 0;
+
+        for (int i = 0; i < weights.Length; i++)
+        {
+            float exact = total * weights[i] / sum;
+            amounts[i] = Mathf.FloorToInt(exact);
+            fractions[i] = exact - amounts[i];
+            assigned += amounts[i];
+        }
+
+        int leftover = total - assigned;
+
+        while (leftover > 0)
+        {
+            int best = 0;
+
+            for (int i = 1; i < weights.Length; i++)
+            {
+                if (fractions[i] > fractions[best])
+                    best = i;
+            }
+
+            amounts[best]++;
+            fractions[best] = -1f;
+            leftover--;
+        }
+
+        List<int> result = new List<int>();
+
+        foreach (int amount in amounts)
+        {
+            if (amount > 0)
+                result.Add(amount);
+        }
+
+        return result;
+    }
+
+    private IEnumerator SpawnWave(int size)
+    {
+        List<BaseBuilding> buildings = GetObjectives();
+
+        if (buildings.Count == 0)
+            yield break;
+
+        List<EnemyType> roster = RollRoster(size);
+        Vector3Int gateCell = GetGateCell();
+
+        int[] counts = ChoosePlan(roster, buildings, gateCell);
+        List<BaseBuilding> targets = ExpandTargets(counts, buildings);
+
+        HashSet<Vector3Int> claimed = new HashSet<Vector3Int>();
+        int index = 0;
+
+        while (index < size)
+        {
+            int rowCount = Mathf.Min(maxPerRow, size - index);
+            int firstColumn = -(rowCount / 2);
+
+            claimed.Clear();
+
+            for (int i = 0; i < rowCount; i++)
+            {
+                Vector3Int wanted = gateCell +
+                    new Vector3Int((firstColumn + i) * columnSpacing, 0, 0);
+
+                SpawnUnit(roster[index + i], targets[index + i], wanted, claimed);
+            }
+
+            index += rowCount;
+
+            if (index < size)
+                yield return new WaitForSeconds(rowDelay);
+        }
+    }
+
+    private List<BaseBuilding> GetObjectives()
+    {
+        List<BaseBuilding> list = new List<BaseBuilding>();
+
+        foreach (BaseBuilding candidate in BaseBuilding.All)
+        {
+            if (candidate != null && !candidate.IsDead && candidate.IsObjective)
+                list.Add(candidate);
+        }
+
+        return list;
+    }
+
+    private List<EnemyType> RollRoster(int size)
     {
         List<EnemyType> roster = new List<EnemyType>();
+        float total = 0f;
 
-        int budget = Mathf.RoundToInt(
-            (startingBudget + budgetGrowthPerWave * (wave - 1)) * difficulty);
-
-        while (budget > 0)
+        foreach (EnemyType type in enemyTypes)
         {
-            List<EnemyType> options = new List<EnemyType>();
-            float totalWeight = 0f;
+            if (type != null && type.prefab != null)
+                total += type.weight;
+        }
+
+        for (int n = 0; n < size; n++)
+        {
+            float roll = Random.Range(0f, total);
+            EnemyType chosen = null;
 
             foreach (EnemyType type in enemyTypes)
             {
-                if (type.prefab == null) continue;
-                if (type.firstWave > wave) continue;
-                if (Mathf.Max(1, type.cost) > budget) continue;
+                if (type == null || type.prefab == null)
+                    continue;
 
-                options.Add(type);
-                totalWeight += type.weight;
-            }
-
-            if (options.Count == 0)
-                break;
-
-            float roll = Random.Range(0f, totalWeight);
-            EnemyType chosen = options[options.Count - 1];
-
-            foreach (EnemyType type in options)
-            {
+                chosen = type;
                 roll -= type.weight;
 
                 if (roll <= 0f)
-                {
-                    chosen = type;
                     break;
-                }
             }
 
             roster.Add(chosen);
-            budget -= Mathf.Max(1, chosen.cost);
         }
 
         return roster;
     }
 
-    private List<BaseBuilding> RankBases()
+    private int[] ChoosePlan(List<EnemyType> roster, List<BaseBuilding> buildings, Vector3Int gateCell)
     {
-        List<BaseBuilding> bases = new List<BaseBuilding>();
+        List<int[]> plans = GeneratePlans(roster.Count, buildings.Count);
+        int[] chosen;
+        string reason;
 
-        foreach (BaseBuilding candidate in BaseBuilding.All)
+        if (plans.Count == 1)
         {
-            if (candidate != null && !candidate.IsDead && candidate.IsObjective)
-                bases.Add(candidate);
+            chosen = plans[0];
+            reason = "only option";
+        }
+        else if (Random.value > intelligence)
+        {
+            chosen = plans[Random.Range(0, plans.Count)];
+            reason = "random";
+        }
+        else
+        {
+            Fighter[] attackers = BuildAttackers(roster, out float attackerSpeed);
+            float[][] defense = BuildDefense(buildings, FindDefenders(), attackerSpeed, gateCell);
+
+            List<ScoredPlan> scored = new List<ScoredPlan>();
+
+            foreach (int[] plan in plans)
+            {
+                float worst = float.MaxValue;
+
+                for (int r = 0; r < defense.Length; r++)
+                    worst = Mathf.Min(worst, ScorePlan(plan, attackers, buildings, defense[r]));
+
+                scored.Add(new ScoredPlan { counts = plan, score = worst });
+            }
+
+            scored.Sort((x, y) => y.score.CompareTo(x.score));
+
+            int pick = 0;
+            reason = "best";
+
+            if (scored.Count > 1 && Random.value < unpredictability)
+            {
+                pick = 1;
+                reason = "second best";
+            }
+
+            chosen = scored[pick].counts;
+            reason += " (score " + scored[pick].score.ToString("0.00") + ")";
         }
 
-        UnitFaction[] allUnits = FindObjectsByType<UnitFaction>();
-        Dictionary<BaseBuilding, float> scores = new Dictionary<BaseBuilding, float>();
+        string text = "Wave " + WaveNumber + ": " + roster.Count + " enemies.";
 
-        foreach (BaseBuilding candidate in bases)
-            scores[candidate] = ScoreBase(candidate, allUnits);
+        foreach (int b in GroupOrder(chosen))
+            text += " " + buildings[b].name + " x" + chosen[b] + ";";
 
-        bases.Sort((x, y) => scores[y].CompareTo(scores[x]));
+        Debug.Log(text + " Plan: " + reason);
 
-        return bases;
+        return chosen;
     }
 
-    private float ScoreBase(BaseBuilding target, UnitFaction[] allUnits)
+    private List<int[]> GeneratePlans(int n, int m)
     {
-        float weak = 1f - target.HealthPercent;
+        List<int[]> plans = new List<int[]>();
+        HashSet<string> seen = new HashSet<string>();
 
-        float distance = DistanceFromNearestSpawn(target.transform.position);
-        float near = 1f / (1f + distance * 0.1f);
+        for (int b = 0; b < m; b++)
+        {
+            int[] counts = new int[m];
+            counts[b] = n;
+            AddPlan(plans, seen, counts);
+        }
 
-        int defenders = 0;
+        int major = Mathf.Max(1, Mathf.RoundToInt(n * splitRatio));
+        int minor = n - major;
 
-        foreach (UnitFaction unit in allUnits)
+        if (minor >= 1)
+        {
+            for (int i = 0; i < m; i++)
+            {
+                for (int j = 0; j < m; j++)
+                {
+                    if (i == j)
+                        continue;
+
+                    int[] counts = new int[m];
+                    counts[i] = major;
+                    counts[j] = minor;
+                    AddPlan(plans, seen, counts);
+                }
+            }
+        }
+
+        if (m >= 2)
+        {
+            int[] even = new int[m];
+
+            for (int b = 0; b < m; b++)
+                even[b] = n / m + (b < n % m ? 1 : 0);
+
+            AddPlan(plans, seen, even);
+        }
+
+        return plans;
+    }
+
+    private static void AddPlan(List<int[]> plans, HashSet<string> seen, int[] counts)
+    {
+        string key = string.Join(",", counts);
+
+        if (seen.Add(key))
+            plans.Add(counts);
+    }
+
+    private static List<int> GroupOrder(int[] counts)
+    {
+        List<int> order = new List<int>();
+
+        for (int i = 0; i < counts.Length; i++)
+        {
+            if (counts[i] > 0)
+                order.Add(i);
+        }
+
+        order.Sort((x, y) => counts[y] != counts[x]
+            ? counts[y].CompareTo(counts[x])
+            : x.CompareTo(y));
+
+        return order;
+    }
+
+    private List<BaseBuilding> ExpandTargets(int[] counts, List<BaseBuilding> buildings)
+    {
+        List<BaseBuilding> targets = new List<BaseBuilding>();
+
+        foreach (int b in GroupOrder(counts))
+        {
+            for (int i = 0; i < counts[b]; i++)
+                targets.Add(buildings[b]);
+        }
+
+        return targets;
+    }
+
+    private Fighter[] BuildAttackers(List<EnemyType> roster, out float averageSpeed)
+    {
+        Fighter[] result = new Fighter[roster.Count];
+        float speedTotal = 0f;
+
+        for (int i = 0; i < roster.Count; i++)
+        {
+            UnitCombatStats stats = roster[i].prefab.GetComponent<UnitCombatStats>();
+            UnitMovement movement = roster[i].prefab.GetComponent<UnitMovement>();
+
+            result[i] = MakeFighter(stats, movement, Vector3Int.zero, false);
+            speedTotal += result[i].speed;
+        }
+
+        averageSpeed = roster.Count > 0 ? speedTotal / roster.Count : 3f;
+
+        return result;
+    }
+
+    private List<Fighter> FindDefenders()
+    {
+        List<Fighter> list = new List<Fighter>();
+        UnitFaction[] units = FindObjectsByType<UnitFaction>();
+
+        foreach (UnitFaction unit in units)
         {
             if (unit == null || unit.Team != UnitFaction.Faction.Player)
                 continue;
 
-            if (Vector2.Distance(unit.transform.position, target.transform.position) <= defenseCheckRadius)
-                defenders++;
+            UnitCombatStats stats = unit.GetComponent<UnitCombatStats>();
+            UnitGridController grid = unit.GetComponent<UnitGridController>();
+
+            if (stats == null || grid == null || stats.IsDead)
+                continue;
+
+            list.Add(MakeFighter(stats, unit.GetComponent<UnitMovement>(), grid.CurrentCell, true));
         }
 
-        float undefended = 1f / (1f + defenders);
-
-        return weakBaseWeight * weak +
-               nearBaseWeight * near +
-               undefendedWeight * undefended +
-               Random.Range(0f, randomness) +
-               target.TargetPriority;
+        return list;
     }
 
-    private IEnumerator SpawnWave(int wave)
+    private static Fighter MakeFighter(UnitCombatStats stats, UnitMovement movement, Vector3Int cell, bool useCurrentHealth)
     {
-        List<EnemyType> roster = BuildRoster(wave);
+        float dps = 5f;
+        float health = 50f;
 
-        if (roster.Count == 0)
+        if (stats != null)
         {
-            Debug.LogWarning("EnemyGeneral: no enemy types available. Check the Enemy Types list.");
-            yield break;
+            dps = stats.AttackDamage / Mathf.Max(0.1f, stats.AttackCooldown);
+            health = useCurrentHealth ? stats.CurrentHealth : stats.MaxHealth;
         }
 
-        List<BaseBuilding> ranked = RankBases();
+        Fighter fighter = new Fighter();
+        fighter.cell = cell;
+        fighter.dps = dps;
+        fighter.health = health;
+        fighter.power = Mathf.Sqrt(Mathf.Max(0.01f, dps * health));
+        fighter.speed = movement != null ? movement.MoveSpeed : 3f;
 
-        if (ranked.Count == 0)
-            yield break;
-
-        BaseBuilding primary = ranked[0];
-        BaseBuilding secondary = ranked.Count > 1 ? ranked[1] : null;
-
-        int flankCount = 0;
-
-        if (secondary != null && wave >= flankStartWave)
-            flankCount = Mathf.FloorToInt(roster.Count * flankFraction);
-
-        Debug.Log("Wave " + wave + ": " + roster.Count + " units (difficulty x" +
-                  difficulty.ToString("0.00") + "). Main attack: " + primary.name +
-                  (flankCount > 0 ? ", flank (" + flankCount + "): " + secondary.name : ""));
-
-        for (int i = 0; i < roster.Count; i++)
-        {
-            bool isFlanker = i >= roster.Count - flankCount;
-            BaseBuilding target = isFlanker ? secondary : primary;
-
-            yield return StartCoroutine(SpawnUnit(roster[i], target));
-            yield return new WaitForSeconds(Mathf.Max(0.1f, spawnInterval));
-        }
+        return fighter;
     }
 
-    private IEnumerator SpawnUnit(EnemyType type, BaseBuilding target)
+    private float[][] BuildDefense(List<BaseBuilding> buildings, List<Fighter> defenders, float attackerSpeed, Vector3Int gateCell)
     {
-        Vector3 reference = target != null
-            ? target.transform.position
-            : spawnPoints[0].position;
+        int m = buildings.Count;
+        int replyCount = considerPlayerReaction ? m + 1 : 1;
 
-        Transform spawnPoint = NearestSpawnTo(reference);
-        Vector3Int origin = gridManager.WorldToCell(spawnPoint.position);
+        float[] arrival = new float[m];
 
-        Vector3Int cell;
-        int tries = 0;
+        for (int b = 0; b < m; b++)
+            arrival[b] = buildings[b].DistanceFrom(gateCell) / Mathf.Max(0.1f, attackerSpeed);
 
-        while (!TryFindFreeCell(origin, out cell))
+        float[][] reach = new float[defenders.Count][];
+
+        for (int d = 0; d < defenders.Count; d++)
         {
-            tries++;
+            reach[d] = new float[m];
 
-            if (tries > 20)
+            for (int b = 0; b < m; b++)
             {
-                Debug.LogWarning("EnemyGeneral: no free tile near " + spawnPoint.name);
-                yield break;
+                float travel = buildings[b].DistanceFrom(defenders[d].cell) /
+                               Mathf.Max(0.1f, defenders[d].speed);
+
+                reach[d][b] = Mathf.Clamp01(1f - (travel - arrival[b]) / reactionWindowSeconds);
+            }
+        }
+
+        float[][] defense = new float[replyCount][];
+
+        for (int r = 0; r < replyCount; r++)
+        {
+            defense[r] = new float[m];
+
+            for (int d = 0; d < defenders.Count; d++)
+            {
+                float totalReach = 0f;
+
+                for (int b = 0; b < m; b++)
+                    totalReach += reach[d][b];
+
+                for (int b = 0; b < m; b++)
+                {
+                    float share;
+
+                    if (r == 0)
+                        share = reach[d][b] / Mathf.Max(1f, totalReach);
+                    else
+                        share = (b == r - 1) ? reach[d][b] : 0f;
+
+                    defense[r][b] += defenders[d].power * share;
+                }
+            }
+        }
+
+        return defense;
+    }
+
+    private float ScorePlan(int[] counts, Fighter[] roster, List<BaseBuilding> buildings, float[] defense)
+    {
+        int n = roster.Length;
+        float value = 0f;
+        float loss = 0f;
+        int cursor = 0;
+
+        foreach (int b in GroupOrder(counts))
+        {
+            int groupSize = counts[b];
+            float power = 0f;
+            float dps = 0f;
+
+            for (int i = 0; i < groupSize; i++)
+            {
+                power += roster[cursor + i].power;
+                dps += roster[cursor + i].dps;
             }
 
-            yield return new WaitForSeconds(0.5f);
+            cursor += groupSize;
+
+            float defensePower = defense[b];
+            float surviving = 0f;
+
+            if (power > defensePower && power > 0f)
+                surviving = Mathf.Sqrt(power * power - defensePower * defensePower) / power;
+
+            BaseBuilding building = buildings[b];
+
+            float damage = Mathf.Min(building.CurrentHealth, dps * surviving * assaultSeconds);
+            float weight = Mathf.Max(0.1f, 1f + (1f - building.HealthPercent) + building.TargetPriority);
+            float part = damage / Mathf.Max(1f, building.MaxHealth) * weight;
+
+            if (damage >= building.CurrentHealth - 0.01f)
+                part += 0.5f;
+
+            value += part;
+            loss += (1f - surviving) * groupSize / n;
         }
+
+        return aggression * value - loss;
+    }
+
+    private Vector3Int GetGateCell()
+    {
+        if (spawnGate != null)
+        {
+            Vector3Int gate = gridManager.WorldToCell(spawnGate.position);
+            return new Vector3Int(gate.x, gate.y, 0);
+        }
+
+        Camera cam = Camera.main;
+
+        if (cam == null)
+            return Vector3Int.zero;
+
+        Vector3 top = cam.ViewportToWorldPoint(
+            new Vector3(0.5f, 1f, Mathf.Abs(cam.transform.position.z)));
+
+        Vector3Int cell = gridManager.WorldToCell(top);
+
+        for (int i = 0; i < 40; i++)
+        {
+            Vector3Int candidate = new Vector3Int(cell.x, cell.y - i, 0);
+
+            if (gridManager.IsWalkable(candidate))
+                return candidate;
+        }
+
+        return new Vector3Int(cell.x, cell.y, 0);
+    }
+
+    private void SpawnUnit(EnemyType type, BaseBuilding target, Vector3Int wanted, HashSet<Vector3Int> claimed)
+    {
+        if (!TryFindFreeCell(wanted, claimed, out Vector3Int cell))
+        {
+            Debug.LogWarning("EnemyGeneral: no free tile near the spawn gate. One enemy was skipped.");
+            return;
+        }
+
+        claimed.Add(cell);
 
         GameObject unit = Instantiate(
             type.prefab,
@@ -288,6 +722,8 @@ public class EnemyGeneral : MonoBehaviour
             unitParent
         );
 
+        EnemiesSpawned++;
+
         UnitCombatStats stats = unit.GetComponent<UnitCombatStats>();
 
         if (stats != null)
@@ -295,68 +731,11 @@ public class EnemyGeneral : MonoBehaviour
 
         EnemyAI ai = unit.GetComponent<EnemyAI>();
 
-        if (ai != null && target != null && !target.IsDead)
+        if (ai != null && target != null)
             ai.SetAssignedBase(target);
     }
 
-    private bool WaveCleared()
-    {
-        aliveEnemies.RemoveAll(unit => unit == null || unit.IsDead);
-        return aliveEnemies.Count == 0;
-    }
-
-    private void AdjustDifficulty(float healthAtStart)
-    {
-        float lost = Mathf.Max(0f, healthAtStart - BaseBuilding.TotalHealth());
-        float lostFraction = healthAtStart > 0f ? lost / healthAtStart : 0f;
-
-        if (WaveCleared() && lostFraction < 0.1f)
-            difficulty *= 1.15f;
-        else if (lostFraction > 0.4f)
-            difficulty *= 0.9f;
-
-        difficulty = Mathf.Clamp(difficulty, minDifficulty, maxDifficulty);
-
-        Debug.Log("EnemyGeneral: buildings lost " + Mathf.RoundToInt(lostFraction * 100f) +
-                  "% health. Difficulty is now x" + difficulty.ToString("0.00"));
-    }
-
-    private float DistanceFromNearestSpawn(Vector3 position)
-    {
-        float best = float.MaxValue;
-
-        foreach (Transform point in spawnPoints)
-        {
-            if (point == null) continue;
-
-            best = Mathf.Min(best, Vector2.Distance(point.position, position));
-        }
-
-        return best;
-    }
-
-    private Transform NearestSpawnTo(Vector3 position)
-    {
-        Transform best = spawnPoints[0];
-        float bestDistance = float.MaxValue;
-
-        foreach (Transform point in spawnPoints)
-        {
-            if (point == null) continue;
-
-            float d = Vector2.Distance(point.position, position);
-
-            if (d < bestDistance)
-            {
-                bestDistance = d;
-                best = point;
-            }
-        }
-
-        return best;
-    }
-
-    private bool TryFindFreeCell(Vector3Int origin, out Vector3Int result)
+    private bool TryFindFreeCell(Vector3Int origin, HashSet<Vector3Int> claimed, out Vector3Int result)
     {
         for (int radius = 0; radius <= spawnSearchRadius; radius++)
         {
@@ -368,6 +747,9 @@ public class EnemyGeneral : MonoBehaviour
                         continue;
 
                     Vector3Int cell = origin + new Vector3Int(dx, dy, 0);
+
+                    if (claimed.Contains(cell))
+                        continue;
 
                     if (!gridManager.IsWalkable(cell))
                         continue;
@@ -387,15 +769,10 @@ public class EnemyGeneral : MonoBehaviour
 
     private void OnDrawGizmos()
     {
-        if (spawnPoints == null)
+        if (spawnGate == null)
             return;
 
         Gizmos.color = Color.red;
-
-        foreach (Transform point in spawnPoints)
-        {
-            if (point != null)
-                Gizmos.DrawWireSphere(point.position, 0.4f);
-        }
+        Gizmos.DrawWireCube(spawnGate.position, new Vector3(maxPerRow * columnSpacing, 1f, 0.1f));
     }
 }
