@@ -1,0 +1,24 @@
+
+# Unity generated folders
+[Ll]ibrary/
+[Tt]emp/
+[Oo]bj/
+[Ll]ogs/
+[Uu]ser[Ss]ettings/
+[Mm]emoryCaptures/
+
+# Build folders
+[Bb]uild/
+[Bb]uilds/
+
+# Visual Studio generated files
+.vs/
+*.csproj
+*.sln
+*.suo
+*.user
+*.userprefs
+
+# IDE and editor files
+.idea/
+.DS_Store
