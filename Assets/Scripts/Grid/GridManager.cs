@@ -26,7 +26,10 @@ public class GridManager : MonoBehaviour
         if (!groundTilemap.HasTile(cellPosition))
             return false;
 
-        if (collisionTilemap.HasTile(cellPosition))
+        Vector3 worldPosition = groundTilemap.GetCellCenterWorld(cellPosition);
+        Vector3Int collisionCell = collisionTilemap.WorldToCell(worldPosition);
+
+        if (collisionTilemap.HasTile(collisionCell))
             return false;
 
         return true;
