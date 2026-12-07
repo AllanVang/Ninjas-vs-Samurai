@@ -21,6 +21,7 @@ GameObject:
   - component: {fileID: 8632604063110326241}
   - component: {fileID: 9033694421920136045}
   - component: {fileID: 5581326433263311729}
+  - component: {fileID: 2843909281410097866}
   m_Layer: 6
   m_Name: Player
   m_TagString: Untagged
@@ -407,3 +408,26 @@ Animator:
   m_AllowConstantClipSamplingOptimization: 1
   m_KeepAnimatorStateOnDisable: 0
   m_WriteDefaultValuesOnDisable: 0
+--- !u!114 &2843909281410097866
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 3134674441414471736}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 333ecc2297b0bc347926dc1f68d13fa3, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::HealthBar
+  barWidth: 0
+  barHeight: 0.12
+  borderThickness: 0.03
+  gapBelow: 0.08
+  extraOffset: {x: 0, y: 0}
+  healthColor: {r: 0.2, g: 0.85, b: 0.25, a: 1}
+  lostColor: {r: 0.85, g: 0.15, b: 0.15, a: 1}
+  borderColor: {r: 0, g: 0, b: 0, a: 0.9}
+  hideWhenFull: 0
+  shrinkSpeed: 2.5
+  sortingOrderOffset: 50

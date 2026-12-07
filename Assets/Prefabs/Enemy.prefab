@@ -19,6 +19,7 @@ GameObject:
   - component: {fileID: 3870411767016429837}
   - component: {fileID: 1989415765637082694}
   - component: {fileID: 3736773371735900434}
+  - component: {fileID: -4508085836100751150}
   m_Layer: 0
   m_Name: Enemy
   m_TagString: Untagged
@@ -303,3 +304,26 @@ MonoBehaviour:
   maxPathTests: 3
   maxQueueDistance: 3
   queueRecheckSeconds: 1.5
+--- !u!114 &-4508085836100751150
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 2116479925138311959}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 333ecc2297b0bc347926dc1f68d13fa3, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: Assembly-CSharp::HealthBar
+  barWidth: 0
+  barHeight: 0.12
+  borderThickness: 0.03
+  gapBelow: 0.08
+  extraOffset: {x: 0, y: 0}
+  healthColor: {r: 0.2, g: 0.85, b: 0.25, a: 1}
+  lostColor: {r: 0.85, g: 0.15, b: 0.15, a: 1}
+  borderColor: {r: 0, g: 0, b: 0, a: 0.9}
+  hideWhenFull: 0
+  shrinkSpeed: 2.5
+  sortingOrderOffset: 50

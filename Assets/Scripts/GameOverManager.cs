@@ -10,6 +10,11 @@ public class GameOverManager : MonoBehaviour
     [SerializeField] private TMP_Text titleText;
     [SerializeField] private TMP_Text reasonText;
     [SerializeField] private Button restartButton;
+    [SerializeField] private Button mainMenuButton;
+
+    [Header("Scenes")]
+    [Tooltip("The exact name of the main menu scene.")]
+    [SerializeField] private string mainMenuSceneName = "MainMenu";
 
     [Header("References (found automatically if left empty)")]
     [SerializeField] private EnemyGeneral enemyGeneral;
@@ -34,6 +39,9 @@ public class GameOverManager : MonoBehaviour
 
         if (restartButton != null)
             restartButton.onClick.AddListener(Restart);
+
+        if (mainMenuButton != null)
+            mainMenuButton.onClick.AddListener(GoToMainMenu);
     }
 
     private void Start()
@@ -139,5 +147,11 @@ public class GameOverManager : MonoBehaviour
     {
         Time.timeScale = 1f;
         SceneManager.LoadScene(SceneManager.GetActiveScene().buildIndex);
+    }
+
+    private void GoToMainMenu()
+    {
+        Time.timeScale = 1f;
+        SceneManager.LoadScene(mainMenuSceneName);
     }
 }
